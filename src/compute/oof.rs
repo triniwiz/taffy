@@ -4,7 +4,7 @@
 //! child's containing block). Instead they emit [`OofCandidate`] records which bubble up the tree
 //! via [`LayoutOutput::oof_candidates`](crate::LayoutOutput) until they reach the box's containing
 //! block, which lays the box out using the routine in this module.
-use crate::geometry::{Line, Point, Rect, Size};
+use crate::geometry::{AbsoluteAxis, Line, Point, Rect, Size};
 use crate::style::{
     AlignItemsKeyword, AlignSelf, AlignmentSafety, AvailableSpace, ContainingBlockClaims, CoreStyle, OofItemStyle,
     Overflow,
@@ -700,6 +700,26 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     // containing block, or an aspect ratio) is not definite: percentage heights of the box's
     // children do not resolve against it.
     let height_is_definite = known_dimensions.height.is_some() && !keyword_height_is_measured;
+
+    // Shrink-to-fit is min(max-content, max(min-content, available)) (CSS 2.1 10.3.7). Measuring
+    // straight into the available space lets a flex item's basis inflate the result past
+    // max-content, so take max-content directly where it fits.
+    if known_dimensions.width.is_none() {
+        if let AvailableSpace::Definite(avail_width) = available_space.width {
+            let max_content_width = tree.measure_child_size(
+                candidate.node,
+                known_dimensions,
+                area_size.map(Some),
+                Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent },
+                SizingMode::ContentSize,
+                AbsoluteAxis::Horizontal,
+                Line::FALSE,
+            );
+            if max_content_width <= avail_width {
+                known_dimensions.width = Some(max_content_width);
+            }
+        }
+    }
 
     let final_size = match (known_dimensions.width, known_dimensions.height) {
         (Some(width), Some(height)) => Size { width, height },
